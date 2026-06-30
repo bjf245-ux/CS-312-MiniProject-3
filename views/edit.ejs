@@ -1,26 +1,19 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Edit</title>
+  <title>Edit Post</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
   <h1>Edit Post</h1>
 
-  <form action="/edit/<%= post.id %>" method="POST">
-    <input name="name" value="<%= post.name %>">
-    <input name="title" value="<%= post.title %>">
+  <form action="/edit/<%= post.blog_id %>" method="POST">
+    <input name="title" value="<%= post.title %>" required>
 
-    <select name="category">
-      <option>Tech</option>
-      <option>School</option>
-      <option>Life</option>
-    </select>
+    <textarea name="body" required><%= post.body %></textarea>
 
-    <textarea name="body"><%= post.body %></textarea>
-
-    <button>Save</button>
+    <button>Save Changes</button>
   </form>
 
   <a href="/">Go Back</a>

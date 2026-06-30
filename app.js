@@ -1,89 +1,189 @@
+require("dotenv").config();
 const express = require("express");
+const session = require("express-session");
+const { Pool } = require("pg");
+
 const app = express();
 
-// This tells Express that I am using EJS for my pages
-app.set("view engine", "ejs");
-
-// This lets the app read form data from HTML forms
-app.use(express.urlencoded({ extended: true }));
-
-// This lets the app use files from the public folder, like CSS
-app.use(express.static("public"));
-
-// This array stores all blog posts temporarily
-// The posts will disappear when the server restarts because there is no database
-let posts = [];
-
-// This route shows the homepage
-app.get("/", function(req, res) {
-  res.render("index", { posts: posts });
+// Connects the app to PostgreSQL
+const pool = new Pool({
+  user: "postgres",
+  host: "localhost",
+  database: "BlogDB",
+  password: process.env.DB_PASSWORD,
+  port: 5432
 });
 
-// This route creates a new blog post
-app.post("/add", function(req, res) {
-  // Make a new post using the form data
-  let newPost = {
-    id: Date.now(), // gives each post a unique id
-    name: req.body.name,
-    title: req.body.title,
-    category: req.body.category,
-    body: req.body.body,
-    time: new Date().toLocaleString() // saves the current date and time
-  };
+// Uses EJS pages
+app.set("view engine", "ejs");
 
-  // Add the new post to the posts array
-  posts.push(newPost);
+// Reads form data
+app.use(express.urlencoded({ extended: true }));
 
-  // Send the user back to the homepage
+// Uses files from the public folder
+app.use(express.static("public"));
+
+// Keeps track of signed-in users
+app.use(session({
+  secret: "blog secret",
+  resave: false,
+  saveUninitialized: false
+}));
+
+// Shows all posts
+app.get("/", async function(req, res) {
+  let result = await pool.query(
+    "SELECT * FROM blogs ORDER BY date_created DESC"
+  );
+
+  res.render("index", {
+    posts: result.rows,
+    user: req.session.user
+  });
+});
+
+// Shows signup page
+app.get("/signup", function(req, res) {
+  res.render("signup", { message: "" });
+});
+
+// Creates a new account
+app.post("/signup", async function(req, res) {
+  let userId = req.body.user_id;
+  let password = req.body.password;
+  let name = req.body.name;
+
+  let check = await pool.query(
+    "SELECT * FROM users WHERE user_id = $1",
+    [userId]
+  );
+
+  if (check.rows.length > 0) {
+    res.render("signup", {
+      message: "That user ID is already taken."
+    });
+    return;
+  }
+
+  await pool.query(
+    "INSERT INTO users (user_id, password, name) VALUES ($1, $2, $3)",
+    [userId, password, name]
+  );
+
+  res.redirect("/signin");
+});
+
+// Shows sign-in page
+app.get("/signin", function(req, res) {
+  res.render("signin", { message: "" });
+});
+
+// Signs a user in
+app.post("/signin", async function(req, res) {
+  let userId = req.body.user_id;
+  let password = req.body.password;
+
+  let result = await pool.query(
+    "SELECT * FROM users WHERE user_id = $1 AND password = $2",
+    [userId, password]
+  );
+
+  if (result.rows.length === 0) {
+    res.render("signin", {
+      message: "Wrong user ID or password."
+    });
+    return;
+  }
+
+  req.session.user = result.rows[0];
   res.redirect("/");
 });
 
-// This route opens the edit page for one post
-app.get("/edit/:id", function(req, res) {
-  let id = req.params.id;
+// Signs out
+app.get("/logout", function(req, res) {
+  req.session.destroy();
+  res.redirect("/signin");
+});
 
-  // Find the post that matches the id from the URL
-  let post = posts.find(function(post) {
-    return post.id == id;
-  });
+// Adds a post
+app.post("/add", async function(req, res) {
+  if (!req.session.user) {
+    res.redirect("/signin");
+    return;
+  }
 
-  // Send that post to the edit.ejs page
+  await pool.query(
+    "INSERT INTO blogs (creator_name, creator_user_id, title, body, date_created) VALUES ($1, $2, $3, $4, NOW())",
+    [
+      req.session.user.name,
+      req.session.user.user_id,
+      req.body.title,
+      req.body.body
+    ]
+  );
+
+  res.redirect("/");
+});
+
+// Opens the edit page
+app.get("/edit/:id", async function(req, res) {
+  if (!req.session.user) {
+    res.redirect("/signin");
+    return;
+  }
+
+  let result = await pool.query(
+    "SELECT * FROM blogs WHERE blog_id = $1",
+    [req.params.id]
+  );
+
+  let post = result.rows[0];
+
+  // Stops users from editing someone else's post
+  if (!post || post.creator_user_id !== req.session.user.user_id) {
+    res.redirect("/");
+    return;
+  }
+
   res.render("edit", { post: post });
 });
 
-// This route saves the edited post
-app.post("/edit/:id", function(req, res) {
-  let id = req.params.id;
+// Saves edited post
+app.post("/edit/:id", async function(req, res) {
+  if (!req.session.user) {
+    res.redirect("/signin");
+    return;
+  }
 
-  // Find the post that needs to be changed
-  let post = posts.find(function(post) {
-    return post.id == id;
-  });
+  await pool.query(
+    "UPDATE blogs SET title = $1, body = $2 WHERE blog_id = $3 AND creator_user_id = $4",
+    [
+      req.body.title,
+      req.body.body,
+      req.params.id,
+      req.session.user.user_id
+    ]
+  );
 
-  // Update the post with the new form data
-  post.name = req.body.name;
-  post.title = req.body.title;
-  post.category = req.body.category;
-  post.body = req.body.body;
-
-  // Go back to the homepage
   res.redirect("/");
 });
 
-// This route deletes a post
-app.post("/delete/:id", function(req, res) {
-  let id = req.params.id;
+// Deletes a post
+app.post("/delete/:id", async function(req, res) {
+  if (!req.session.user) {
+    res.redirect("/signin");
+    return;
+  }
 
-  // Keep every post except the one with the matching id
-  posts = posts.filter(function(post) {
-    return post.id != id;
-  });
+  await pool.query(
+    "DELETE FROM blogs WHERE blog_id = $1 AND creator_user_id = $2",
+    [req.params.id, req.session.user.user_id]
+  );
 
-  // Go back to the homepage
   res.redirect("/");
 });
 
-// This starts the server
+// Starts the server
 app.listen(3000, function() {
   console.log("Server started on http://localhost:3000");
 });

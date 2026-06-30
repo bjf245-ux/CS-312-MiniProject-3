@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Sign Up</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <h1>Sign Up</h1>
+
+  <p><%= message %></p>
+
+  <form action="/signup" method="POST">
+    <input name="user_id" placeholder="User ID" required>
+    <input name="password" type="password" placeholder="Password" required>
+    <input name="name" placeholder="Name" required>
+
+    <button>Sign Up</button>
+  </form>
+
+  <p>Already have an account?</p>
+  <a href="/signin">Sign In</a>
+
+</body>
+</html>
